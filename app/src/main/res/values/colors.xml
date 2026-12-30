@@ -1,0 +1,9 @@
+<resources>
+    <color name="ink">#080B14</color>
+    <color name="surface">#111827</color>
+    <color name="surface_high">#1A2333</color>
+    <color name="text_primary">#F7F9FC</color>
+    <color name="text_secondary">#9EA9BB</color>
+    <color name="cyan">#58D5C5</color>
+    <color name="orange">#FF9D65</color>
+</resources>
