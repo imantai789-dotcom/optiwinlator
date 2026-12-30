@@ -2,7 +2,7 @@
     <string name="app_name">OptiWinlator</string>
     <string name="containers">Containers</string>
     <string name="add_container">Add container</string>
-    <string name="launch">Launch</string>
+    <string name="launch">Open runtime</string>
     <string name="settings">Settings</string>
     <string name="empty_containers">No containers yet</string>
 </resources>

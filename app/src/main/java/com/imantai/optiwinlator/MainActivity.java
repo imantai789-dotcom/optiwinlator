@@ -3,7 +3,12 @@ package com.imantai.optiwinlator;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.app.ActivityManager;
+import android.content.ActivityNotFoundException;
+import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -17,15 +22,21 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class MainActivity extends AppCompatActivity {
     private static final String PREFS = "optiwinlator";
     private static final String CONTAINERS = "containers";
+    private static final String CONTAINERS_BACKUP = "containers_backup";
     private static final String PROFILE = "profile";
+    private static final String TAG = "OptiWinlator";
+    private static final String[] PROFILES = {"Compatibility", "Balanced", "Performance"};
+    private static final String[] RUNTIMES = {"com.winlator", "com.winlator.cmod"};
 
     private final List<Container> containers = new ArrayList<>();
     private ContainerAdapter adapter;
@@ -52,8 +63,9 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.addButton).setOnClickListener(v -> showAddDialog());
         findViewById(R.id.profileButton).setOnClickListener(v -> showProfileDialog());
 
+        showDeviceCompatibility();
         loadContainers();
-        applyProfile(prefs.getString(PROFILE, "Balanced"));
+        applyProfile(prefs.getString(PROFILE, "Balanced"), false);
     }
 
     private void showAddDialog() {
@@ -84,62 +96,114 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showProfileDialog() {
-        String[] profiles = {"Battery Saver", "Balanced", "Performance"};
         new AlertDialog.Builder(this)
-            .setTitle("Performance profile")
-            .setItems(profiles, (dialog, which) -> applyProfile(profiles[which]))
+            .setTitle("Launcher profile")
+            .setMessage("These are saved launch hints only. Renderer and CPU settings must be configured in the installed runtime.")
+            .setItems(PROFILES, (dialog, which) -> applyProfile(PROFILES[which], true))
             .show();
     }
 
-    private void applyProfile(String profile) {
+    private void applyProfile(String profile, boolean updateContainers) {
+        profile = normalizeProfile(profile);
+        if (updateContainers) {
+            for (Container container : containers) {
+                container.profile = profile;
+            }
+            saveContainers();
+        }
         prefs.edit().putString(PROFILE, profile).apply();
         TextView profileButton = findViewById(R.id.profileButton);
         profileButton.setText(profile);
         switch (profile) {
-            case "Battery Saver":
-                systemSummary.setText("Low power profile ready");
+            case "Compatibility":
+                systemSummary.setText("Compatibility-first launch hint");
                 break;
             case "Performance":
-                systemSummary.setText("Maximum runtime profile ready");
+                systemSummary.setText("Performance-first launch hint");
                 break;
             default:
-                systemSummary.setText("Optimized profile ready");
+                systemSummary.setText("Balanced launch hint");
         }
+    }
+
+    private void showDeviceCompatibility() {
+        String manufacturer = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER;
+        String soc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            ? Build.SOC_MANUFACTURER
+            : Build.HARDWARE;
+        if (soc == null || soc.isEmpty()) {
+            soc = Build.HARDWARE;
+        }
+        String normalizedManufacturer = manufacturer.toLowerCase(Locale.ROOT);
+        String normalizedSoc = soc == null ? "" : soc.toLowerCase(Locale.ROOT);
+        boolean mediatek = normalizedManufacturer.contains("mediatek")
+            || normalizedSoc.contains("mediatek")
+            || normalizedSoc.startsWith("mt");
+        String abi = Build.SUPPORTED_ABIS.length == 0 ? "unknown" : Build.SUPPORTED_ABIS[0];
+        ActivityManager manager = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        ActivityManager.MemoryInfo memoryInfo = new ActivityManager.MemoryInfo();
+        if (manager != null) {
+            manager.getMemoryInfo(memoryInfo);
+        }
+        boolean vulkan = getPackageManager().hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL);
+        String chipset = mediatek ? "MediaTek detected" : "Device detected";
+        String hardware = String.format(Locale.getDefault(), "%s • %s • %d GB RAM • Vulkan %s",
+            chipset, abi, memoryInfo.totalMem / (1024L * 1024L * 1024L), vulkan ? "available" : "not reported");
+        ((TextView) findViewById(R.id.deviceDetails)).setText(hardware);
+        findViewById(R.id.deviceDetails).setOnClickListener(v ->
+            new AlertDialog.Builder(this)
+                .setTitle(chipset)
+                .setMessage(mediatek
+                    ? "This MediaTek device may run compatible games if the installed Wine/Box64 runtime and graphics driver support it. This launcher cannot add GPU drivers or guarantee game compatibility. Start with the Compatibility hint and adjust renderer settings in the runtime."
+                    : "Game compatibility depends on the installed Wine/Box64 runtime, graphics driver, and game. This launcher cannot add GPU drivers or guarantee compatibility. Adjust renderer settings in the runtime.")
+                .setPositiveButton("OK", null)
+                .show());
     }
 
     private void launchContainer(Container container) {
-        Intent launchIntent = getPackageManager().getLaunchIntentForPackage("com.winlator");
-        if (launchIntent == null) {
-            launchIntent = getPackageManager().getLaunchIntentForPackage("com.winlator.cmod");
+        for (String packageName : RUNTIMES) {
+            Intent launchIntent = getPackageManager().getLaunchIntentForPackage(packageName);
+            if (launchIntent == null) {
+                continue;
+            }
+            try {
+                startActivity(launchIntent);
+                Toast.makeText(this, "Runtime opened; select \"" + container.name + "\" there.",
+                    Toast.LENGTH_LONG).show();
+                return;
+            } catch (ActivityNotFoundException | SecurityException exception) {
+                Log.e(TAG, "Could not start runtime " + packageName, exception);
+            }
         }
-        if (launchIntent != null) {
-            launchIntent.putExtra("container", container.name);
-            launchIntent.putExtra("profile", container.profile);
-            launchIntent.putExtra("memory_mb", container.memoryMb);
-            startActivity(launchIntent);
-        } else {
-            Toast.makeText(this,
-                "Install Winlator, then configure this container in its runtime",
-                Toast.LENGTH_LONG).show();
-        }
+        Toast.makeText(this,
+            "Winlator runtime not found or could not start. Install a compatible runtime and configure this container there.",
+            Toast.LENGTH_LONG).show();
     }
 
     private void loadContainers() {
-        containers.clear();
         String json = prefs.getString(CONTAINERS, "[]");
         try {
             JSONArray array = new JSONArray(json);
+            List<Container> loaded = new ArrayList<>();
             for (int i = 0; i < array.length(); i++) {
                 JSONObject item = array.getJSONObject(i);
-                containers.add(new Container(
-                    item.optString("id"),
-                    item.optString("name", "Container"),
-                    item.optString("profile", "Balanced"),
-                    item.optInt("memoryMb", 4096)
+                String name = item.optString("name", "Container " + (i + 1)).trim();
+                if (name.isEmpty()) {
+                    name = "Container " + (i + 1);
+                }
+                loaded.add(new Container(
+                    item.optString("id", String.valueOf(i)),
+                    name,
+                    normalizeProfile(item.optString("profile", "Balanced")),
+                    Math.max(512, Math.min(65536, item.optInt("memoryMb", 4096)))
                 ));
             }
-        } catch (Exception ignored) {
             containers.clear();
+            containers.addAll(loaded);
+        } catch (JSONException | ClassCastException exception) {
+            Log.e(TAG, "Saved container data is invalid; original data was preserved", exception);
+            prefs.edit().putString(CONTAINERS_BACKUP, json).apply();
+            Toast.makeText(this, "Container data was unreadable; a backup was kept.", Toast.LENGTH_LONG).show();
         }
         refreshView();
     }
@@ -155,11 +219,25 @@ public class MainActivity extends AppCompatActivity {
                 item.put("memoryMb", container.memoryMb);
                 array.put(item);
             }
-        } catch (Exception ignored) {
+        } catch (JSONException exception) {
+            Log.e(TAG, "Could not serialize container data", exception);
+            Toast.makeText(this, "Could not save container changes.", Toast.LENGTH_LONG).show();
             return;
         }
         prefs.edit().putString(CONTAINERS, array.toString()).apply();
         refreshView();
+    }
+
+    private String normalizeProfile(String profile) {
+        if ("Battery Saver".equals(profile)) {
+            return "Compatibility";
+        }
+        for (String validProfile : PROFILES) {
+            if (validProfile.equals(profile)) {
+                return profile;
+            }
+        }
+        return "Balanced";
     }
 
     private void refreshView() {

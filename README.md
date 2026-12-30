@@ -12,6 +12,7 @@ An Android launcher for managing Windows-compatible game containers and performa
 - APK launch integration through configurable intent packages
 - Local persisted container metadata
 - Material 3-inspired dark interface
+- MediaTek/ABI/RAM/Vulkan device information and safer startup checks
 
 ## Build
 
@@ -22,3 +23,7 @@ For local builds:
 ```bash
 ./gradlew assembleDebug
 ```
+
+## Runtime compatibility
+
+OptiWinlator is a launcher companion; it does not include Wine, Box64, graphics drivers, or a game runtime. The device check reports Android-provided hardware information but cannot certify a specific game's compatibility. MediaTek support depends on the installed runtime, GPU driver, Android version, and game. The compatibility profile is a saved hint and does not change renderer or CPU settings inside Winlator.
